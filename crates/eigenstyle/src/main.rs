@@ -19,6 +19,7 @@
 
 #![forbid(unsafe_code)]
 
+mod app;
 mod guard;
 mod server;
 
