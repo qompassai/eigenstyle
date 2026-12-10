@@ -24,20 +24,25 @@ use eigenstyle_core::{
     DRAFT_TEXT_MAX_BYTES, EXEMPLAR_MAX_COUNT, SAMPLE_TEXT_MAX_BYTES, Store, VoiceError, check_draft,
 };
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    InitializeResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion, ServerCapabilities,
-    Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ExtensionCapabilities,
+    Implementation, InitializeResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
+    ProtocolVersion, ReadResourceRequestParams, ReadResourceResult, ResourceContents,
+    ServerCapabilities, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde_json::{Map, Value, json};
+
+use crate::app;
 
 /// Maximum bytes read from a file argument.
 const MAX_FILE_BYTES: usize = SAMPLE_TEXT_MAX_BYTES;
 /// Instructions reported for the server (unchanged from the baseline).
 const INSTRUCTIONS: &str = "The Qompass AI voice profile: corpus of writing samples, measured stylometric \
     fingerprint, deterministic draft checker. Ingesting never recomputes the fingerprint; recompute is \
-    explicit (dry_run previews the induced changes first).";
+    explicit (dry_run previews the induced changes first). The get_profile tool also carries an MCP Apps \
+    profile view (the fingerprint rendered as a ui:// App resource) for hosts that support \
+    io.modelcontextprotocol/ui; the text profile is complete without it.";
 
 fn string_prop(max_len: usize) -> Value {
     json!({"type": "string", "maxLength": max_len})
@@ -129,7 +134,11 @@ fn tool_definitions() -> Vec<Tool> {
             let Value::Object(map) = schema else {
                 unreachable!("catalog schemas are objects");
             };
-            Tool::new(name, description, map)
+            let mut tool = Tool::new(name, description, map);
+            if name == "get_profile" {
+                tool.meta = Some(app::tool_ui_meta());
+            }
+            tool
         })
         .collect()
 }
@@ -159,7 +168,14 @@ impl ServerHandler for EigenstyleServer {
         server_info.version = env!("CARGO_PKG_VERSION").to_string();
         let mut info = InitializeResult::default();
         info.protocol_version = ProtocolVersion::V_2026_07_28;
-        info.capabilities = ServerCapabilities::builder().enable_tools().build();
+        let mut capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .build();
+        let mut extensions = ExtensionCapabilities::new();
+        extensions.insert(app::UI_EXTENSION_ID.to_string(), app::extension_settings());
+        capabilities.extensions = Some(extensions);
+        info.capabilities = capabilities;
         info.server_info = server_info;
         info.instructions = Some(INSTRUCTIONS.to_string());
         info
@@ -178,6 +194,65 @@ impl ServerHandler for EigenstyleServer {
             tools: tool_definitions(),
             ..Default::default()
         })
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        Ok(ListResourcesResult {
+            resources: vec![app::profile_resource()],
+            ..Default::default()
+        })
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, ErrorData> {
+        if request.uri != app::PROFILE_URI {
+            return Err(ErrorData::invalid_params(
+                format!("unknown resource: {}", request.uri),
+                None,
+            ));
+        }
+        // Render at read time from a fresh snapshot of the store:
+        // the same dispatch path get_profile / list_corpus serve,
+        // so the view can never disagree with the tools. The read
+        // only reads the in-memory store — it never ingests,
+        // recomputes, or fetches.
+        let store = Arc::clone(&self.store);
+        let outcome = tokio::task::spawn_blocking(move || {
+            let mut guard = store.lock().expect("store mutex poisoned");
+            let profile = dispatch(&mut guard, "get_profile", &json!({}))?;
+            let corpus = dispatch(&mut guard, "list_corpus", &json!({}))?;
+            Ok::<Value, ToolFailure>(json!({
+                "profile": profile,
+                "corpus": corpus,
+                "generated_by": "eigenstyle voice-profile (MCP Apps)",
+            }))
+        })
+        .await;
+        match outcome {
+            Ok(Ok(payload)) => {
+                Ok(
+                    ReadResourceResult::new(vec![ResourceContents::TextResourceContents {
+                        uri: app::PROFILE_URI.to_string(),
+                        mime_type: Some(app::APP_MIME_TYPE.to_string()),
+                        text: app::render_profile(&payload),
+                        meta: Some(app::resource_ui_meta()),
+                    }])
+                    .into(),
+                )
+            }
+            Ok(Err(failure)) => Err(ErrorData::internal_error(failure.message, None)),
+            Err(join) => Err(ErrorData::internal_error(
+                format!("render task failed: {join}"),
+                None,
+            )),
+        }
     }
 
     async fn call_tool(
