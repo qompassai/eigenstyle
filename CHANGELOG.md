@@ -1,5 +1,10 @@
 # Changelog — eigenstyle
 
+## Unreleased
+
+- Fleet shape cure (2026-12-11): agent-card invocation now names the installed binary of record, `/opt/eigenstyle/bin/eigenstyle`, replacing the lane-seat path. No code or tool-surface change.
+
+
 ## 1.0.0 — 2026-10-28
 
 The 1.0 release line for the estate MCP fleet (fleet-to-1.0 program,
