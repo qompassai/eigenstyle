@@ -27,7 +27,7 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ExtensionCapabilities,
     Implementation, InitializeResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
     ProtocolVersion, ReadResourceRequestParams, ReadResourceResult, ResourceContents,
-    ServerCapabilities, Tool,
+    ServerCapabilities, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
@@ -51,8 +51,27 @@ fn string_prop(max_len: usize) -> Value {
 /// The tool catalog: names, descriptions, and input schemas are the
 /// baseline's, byte-for-byte — rmcp accepts raw schemas, so no
 /// schemars translation stands between the baseline and the wire.
+/// rmcp tool annotations (fleet §1, Owner ruling 2026-12-12): every
+/// tool carries a title and all four hints, classified from the
+/// handler's actual behaviour.
+fn annotations(
+    title: &str,
+    read_only: bool,
+    destructive: bool,
+    idempotent: bool,
+    open_world: bool,
+) -> ToolAnnotations {
+    ToolAnnotations::from_raw(
+        Some(title.to_owned()),
+        Some(read_only),
+        Some(destructive),
+        Some(idempotent),
+        Some(open_world),
+    )
+}
+
 fn tool_definitions() -> Vec<Tool> {
-    let specs: Vec<(&str, &str, Value)> = vec![
+    let specs: Vec<(&str, &str, Value, ToolAnnotations)> = vec![
         (
             "check_draft",
             "Score a draft against the fingerprint: verdict (CLOSE/DRIFTING/OFF-VOICE/\
@@ -68,6 +87,7 @@ fn tool_definitions() -> Vec<Tool> {
                 },
                 "additionalProperties": false
             }),
+            annotations("Check draft", true, false, true, false),
         ),
         (
             "get_exemplars",
@@ -81,12 +101,14 @@ fn tool_definitions() -> Vec<Tool> {
                 "required": ["genre"],
                 "additionalProperties": false
             }),
+            annotations("Get exemplars", true, false, true, false),
         ),
         (
             "get_profile",
             "The readable voice profile plus the fingerprint summary (effective values, \
                 user-corrected flags), bands, and avoid list.",
             json!({"type": "object", "properties": {}, "additionalProperties": false}),
+            annotations("Get voice profile", true, false, true, false),
         ),
         (
             "ingest_sample",
@@ -107,12 +129,17 @@ fn tool_definitions() -> Vec<Tool> {
                 "required": ["title", "genre", "authorship"],
                 "additionalProperties": false
             }),
+            // Additive write: appends a sample and saves the corpus;
+            // a repeat ingests a duplicate. Open world: the url
+            // source fetches over the public internet.
+            annotations("Ingest sample", false, false, false, true),
         ),
         (
             "list_corpus",
             "Manifest view of the corpus: every sample's metadata, word count, and \
                 included flag, plus totals.",
             json!({"type": "object", "properties": {}, "additionalProperties": false}),
+            annotations("List corpus", true, false, true, false),
         ),
         (
             "recompute_fingerprint",
@@ -126,15 +153,21 @@ fn tool_definitions() -> Vec<Tool> {
                 },
                 "additionalProperties": false
             }),
+            // A non-dry-run call atomically replaces the saved
+            // fingerprint (overwrite => destructive); a repeat from
+            // an unchanged corpus yields the identical fingerprint,
+            // so the applied effect is idempotent.
+            annotations("Recompute fingerprint", false, true, true, false),
         ),
     ];
     specs
         .into_iter()
-        .map(|(name, description, schema)| {
+        .map(|(name, description, schema, annotations)| {
             let Value::Object(map) = schema else {
                 unreachable!("catalog schemas are objects");
             };
             let mut tool = Tool::new(name, description, map);
+            tool.annotations = Some(annotations);
             if name == "get_profile" {
                 tool.meta = Some(app::tool_ui_meta());
             }
@@ -595,4 +628,33 @@ fn manifest_row(sample: &eigenstyle_core::Sample) -> Value {
         "words": sample.word_count(),
         "included": sample.included
     })
+}
+
+#[cfg(test)]
+mod annotation_tests {
+    use super::*;
+
+    #[test]
+    fn every_tool_carries_full_annotations() {
+        // Fleet §1 (2026-12-12): title + all four hints on every tool.
+        for tool in &tool_definitions() {
+            let value = serde_json::to_value(tool).expect("tool serializes");
+            let ann = value
+                .get("annotations")
+                .unwrap_or_else(|| panic!("{} has no annotations", tool.name));
+            for field in [
+                "title",
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            ] {
+                assert!(
+                    ann.get(field).is_some_and(|v| !v.is_null()),
+                    "{} annotations missing {field}",
+                    tool.name
+                );
+            }
+        }
+    }
 }
