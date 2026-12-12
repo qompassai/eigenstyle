@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "eigenstyle": {
+      "command": "/opt/eigenstyle/bin/eigenstyle",
+      "args": []
+    }
+  }
+}
