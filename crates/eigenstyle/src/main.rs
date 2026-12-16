@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod config;
 mod guard;
 mod server;
 
@@ -112,10 +113,21 @@ fn main() -> ExitCode {
     let Some(home) = parse_home(&args) else {
         return ExitCode::from(2);
     };
-    let dir = match home {
-        Some(dir) => std::path::PathBuf::from(dir),
-        None => Store::default_dir(),
+    // Precedence: --home flag > EIGENSTYLE_HOME env > XDG
+    // config file > Store::default_dir().
+    let file = match config::FileConfig::load() {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!("eigenstyle: refusing to start: config file: {e}");
+            return ExitCode::from(2);
+        }
     };
+    let dir = config::resolve_home(
+        home,
+        std::env::var("EIGENSTYLE_HOME").ok().as_deref(),
+        &file,
+    )
+    .unwrap_or_else(Store::default_dir);
     let store = match Store::open(&dir) {
         Ok(store) => store,
         Err(e) => {

@@ -8,6 +8,7 @@ description = "MCP stdio server for the Qompass AI voice profile (corpus, finger
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+toml = "0.8"
 eigenstyle-core.workspace = true
 # WS1 (D-113): framing moves to the official Rust MCP SDK, modern era
 # only (2026-07-28). The version pin is the fleet pin — one rmcp
