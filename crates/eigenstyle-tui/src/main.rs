@@ -137,8 +137,12 @@ impl App {
             self.handle_edit_key(key);
             return;
         }
+        // Form screens own their keys: the global nav keys (1-5, q, Tab)
+        // would eat typed characters on the Check form, whose fields are
+        // file paths that routinely contain digits and 'q'.
         match self.screen {
             Screen::Add => self.handle_add_key(key),
+            Screen::Check => self.handle_check_key(key),
             _ => self.handle_normal_key(key),
         }
     }
@@ -316,7 +320,13 @@ impl App {
 
     fn handle_check_key(&mut self, key: KeyEvent) {
         match key.code {
+            KeyCode::Esc => {
+                self.screen = Screen::Corpus;
+            }
             KeyCode::Tab => {
+                self.check_focus = (self.check_focus + 1) % 2;
+            }
+            KeyCode::BackTab => {
                 self.check_focus = (self.check_focus + 1) % 2;
             }
             KeyCode::Backspace => {
@@ -646,7 +656,7 @@ impl App {
                 if self.check_focus == 1 { ">" } else { " " },
                 self.check_source_path
             )),
-            Line::from("Tab switches field, Enter runs the check."),
+            Line::from("Tab switches field, Enter runs the check, Esc back."),
             Line::from(""),
         ];
         if let Some(report) = &self.check_result {
@@ -944,6 +954,72 @@ mod tests {
             text.contains("Value-based Healthcare"),
             "seed title renders"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_screen_keeps_nav_chars_as_text() {
+        let (mut app, dir) = test_app("navchars");
+        app.handle_key(key(KeyCode::Char('4')));
+        assert_eq!(app.screen, Screen::Check);
+        type_text(&mut app, "q12345");
+        assert!(!app.should_quit, "typed 'q' must not quit on Check");
+        assert_eq!(
+            app.screen,
+            Screen::Check,
+            "typed digits must not switch screens"
+        );
+        assert_eq!(app.check_path, "q12345");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_screen_tab_moves_between_fields() {
+        let (mut app, dir) = test_app("tabfields");
+        app.handle_key(key(KeyCode::Char('4')));
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(
+            app.screen,
+            Screen::Check,
+            "Tab must not cycle screens on Check"
+        );
+        assert_eq!(app.check_focus, 1);
+        type_text(&mut app, "src1");
+        assert_eq!(app.check_source_path, "src1");
+        assert!(app.check_path.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_screen_esc_returns_and_nav_still_works() {
+        let (mut app, dir) = test_app("escnav");
+        app.handle_key(key(KeyCode::Char('4')));
+        assert_eq!(app.screen, Screen::Check);
+        app.handle_key(key(KeyCode::Esc));
+        assert_eq!(app.screen, Screen::Corpus);
+        app.handle_key(key(KeyCode::Char('5')));
+        assert_eq!(app.screen, Screen::Profile);
+        app.handle_key(key(KeyCode::Char('1')));
+        assert_eq!(app.screen, Screen::Corpus);
+        app.handle_key(key(KeyCode::Char('q')));
+        assert!(app.should_quit);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_flow_scores_holdout_close_from_nav_char_path() {
+        let (mut app, dir) = test_app("navpath");
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../eigenstyle-core/tests/fixtures/jas_holdout.txt");
+        let dest = dir.join("q12345-draft.txt");
+        std::fs::copy(&fixture, &dest).expect("copy fixture");
+        app.handle_key(key(KeyCode::Char('4')));
+        let typed = dest.to_string_lossy().into_owned();
+        type_text(&mut app, &typed);
+        assert_eq!(app.check_path, typed, "typed path must arrive intact");
+        app.handle_key(key(KeyCode::Enter));
+        let report = app.check_result.expect("check ran");
+        assert_eq!(report.verdict.as_str(), "CLOSE");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
