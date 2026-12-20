@@ -73,3 +73,15 @@ pub const TOP_FUNCTION_WORD_COUNT: usize = 30;
 pub const FINGERPRINT_MIN_PIECES: usize = 2;
 /// Deviations reported by the draft checker, most-contributing first.
 pub const TOP_FEATURES_REPORTED: usize = 8;
+/// Maximum characters in a channel-notes channel name (aligned with
+/// the genre tag bound: a channel is a tag on the voice, like a genre).
+pub const CHANNEL_NAME_MAX_CHARS: usize = 40;
+/// Maximum channels carrying a note at once.
+pub const CHANNEL_NOTES_MAX_CHANNELS: usize = 32;
+/// Maximum characters in one channel note.
+pub const CHANNEL_NOTE_MAX_CHARS: usize = 2000;
+/// Maximum rules in the CTA (call-to-action) rule list.
+pub const CTA_RULES_MAX_COUNT: usize = 32;
+/// Maximum characters in one CTA rule (the source schema's discipline
+/// is short bullets, not paragraphs).
+pub const CTA_RULE_MAX_CHARS: usize = 200;

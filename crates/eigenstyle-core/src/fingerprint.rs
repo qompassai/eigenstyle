@@ -13,6 +13,15 @@
 //! fingerprint). Corrections overlay the computed reference at read
 //! time and survive recompute; the computed values are never mutated,
 //! so a reset restores them exactly.
+//!
+//! The document also carries two user annotation fields folded in
+//! from the brand-voice profile schema (2026-12-19): `channel_notes`
+//! (how the voice varies per channel) and `cta_rules` (how, when, or
+//! whether the author closes with asks). Like corrections they are
+//! overlay data — never computed, never read by the checker — and
+//! the store carries them across recompute verbatim. Both are
+//! additive and optional: absent or empty, the serialized document
+//! is byte-identical to the pre-fold shape.
 
 use std::collections::BTreeMap;
 
@@ -22,7 +31,10 @@ use crate::corpus::Corpus;
 use crate::error::{Result, VoiceError};
 use crate::lists::FUNCTION_WORDS;
 use crate::stylometry::{Fingerprint, measure, round_dp};
-use crate::{FINGERPRINT_MIN_PIECES, TOP_FUNCTION_WORD_COUNT};
+use crate::{
+    CHANNEL_NAME_MAX_CHARS, CHANNEL_NOTE_MAX_CHARS, CHANNEL_NOTES_MAX_CHANNELS, CTA_RULE_MAX_CHARS,
+    CTA_RULES_MAX_COUNT, FINGERPRINT_MIN_PIECES, TOP_FUNCTION_WORD_COUNT,
+};
 
 /// Base (non-function-word) features, in the build script's order.
 pub const BASE_FEATURES: [&str; 15] = [
@@ -100,6 +112,17 @@ pub struct FingerprintDoc {
     /// User corrections overlay (empty until Matt corrects a value).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub corrections: BTreeMap<String, Correction>,
+    /// Per-channel voice notes (brand-voice fold): how the voice
+    /// varies by channel — keys are channel names ("x", "linkedin",
+    /// "email", ...), values are short notes. Annotation only: the
+    /// checker never reads this. Empty until the user annotates.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub channel_notes: BTreeMap<String, String>,
+    /// Rules for closing with asks (brand-voice fold): how, when, or
+    /// whether the author ends a piece with a call to action, one
+    /// short rule per entry. Annotation only, like `channel_notes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cta_rules: Vec<String>,
 }
 
 /// Per-feature change between two fingerprint documents.
@@ -291,6 +314,8 @@ impl FingerprintDoc {
             },
             corpus_pieces: pieces.iter().map(|s| s.title.clone()).collect(),
             corrections: BTreeMap::new(),
+            channel_notes: BTreeMap::new(),
+            cta_rules: Vec::new(),
         })
     }
 
@@ -349,6 +374,87 @@ impl FingerprintDoc {
     /// Drop all corrections, restoring computed values exactly.
     pub fn clear_corrections(&mut self) {
         self.corrections.clear();
+    }
+
+    /// Set (or replace) the note for one channel. The channel name
+    /// is normalized (trimmed, lowercased — the avoid list's
+    /// convention) and both name and note are bounded; an empty note
+    /// is refused rather than stored (removal is
+    /// `remove_channel_note`'s job).
+    pub fn set_channel_note(&mut self, channel: &str, note: &str) -> Result<()> {
+        let channel = channel.trim().to_lowercase();
+        if channel.is_empty() || channel.chars().count() > CHANNEL_NAME_MAX_CHARS {
+            return Err(VoiceError::invalid(
+                "channel",
+                format!("must be 1..={CHANNEL_NAME_MAX_CHARS} characters"),
+            ));
+        }
+        let note = note.trim();
+        if note.is_empty() || note.chars().count() > CHANNEL_NOTE_MAX_CHARS {
+            return Err(VoiceError::invalid(
+                "channel_note",
+                format!("must be 1..={CHANNEL_NOTE_MAX_CHARS} characters"),
+            ));
+        }
+        if !self.channel_notes.contains_key(&channel)
+            && self.channel_notes.len() >= CHANNEL_NOTES_MAX_CHANNELS
+        {
+            return Err(VoiceError::invalid(
+                "channel_notes",
+                format!("at most {CHANNEL_NOTES_MAX_CHANNELS} channels"),
+            ));
+        }
+        self.channel_notes.insert(channel, note.to_string());
+        Ok(())
+    }
+
+    /// Remove one channel's note. Absence is a typed error, not a
+    /// silent no-op (the avoid list's removal contract).
+    pub fn remove_channel_note(&mut self, channel: &str) -> Result<()> {
+        let channel = channel.trim().to_lowercase();
+        if self.channel_notes.remove(&channel).is_none() {
+            return Err(VoiceError::NotFound {
+                what: format!("channel note {channel}"),
+            });
+        }
+        Ok(())
+    }
+
+    /// Add one CTA rule (idempotent: an identical rule is stored
+    /// once, the avoid list's add contract). Rules are short
+    /// bullets, bounded in length and count.
+    pub fn add_cta_rule(&mut self, rule: &str) -> Result<()> {
+        let rule = rule.trim();
+        if rule.is_empty() || rule.chars().count() > CTA_RULE_MAX_CHARS {
+            return Err(VoiceError::invalid(
+                "cta_rule",
+                format!("must be 1..={CTA_RULE_MAX_CHARS} characters"),
+            ));
+        }
+        if self.cta_rules.iter().any(|r| r == rule) {
+            return Ok(());
+        }
+        if self.cta_rules.len() >= CTA_RULES_MAX_COUNT {
+            return Err(VoiceError::invalid(
+                "cta_rules",
+                format!("at most {CTA_RULES_MAX_COUNT} rules"),
+            ));
+        }
+        self.cta_rules.push(rule.to_string());
+        Ok(())
+    }
+
+    /// Remove one CTA rule. Absence is a typed error.
+    pub fn remove_cta_rule(&mut self, rule: &str) -> Result<()> {
+        let rule = rule.trim();
+        let before = self.cta_rules.len();
+        self.cta_rules.retain(|r| r != rule);
+        if self.cta_rules.len() == before {
+            return Err(VoiceError::NotFound {
+                what: format!("cta rule {rule}"),
+            });
+        }
+        Ok(())
     }
 
     /// Features whose computed reference changed vs `other`, for the
@@ -434,5 +540,68 @@ mod tests {
         );
         doc.clear_corrections();
         assert!(!doc.is_corrected("sent_len_mean"));
+    }
+
+    #[test]
+    fn annotations_round_trip_through_serde() {
+        let corpus = corpus_with(&[PIECE_A, PIECE_B]);
+        let mut doc = FingerprintDoc::build(&corpus).expect("builds");
+        doc.set_channel_note("X", "Shorter. Links inline, no thread voice.")
+            .expect("valid note");
+        doc.set_channel_note("email", "Full sentences; the sign-off carries the ask.")
+            .expect("valid note");
+        doc.add_cta_rule("Close with one ask, never two.")
+            .expect("valid rule");
+        // Channel keys normalize to lowercase (avoid-list convention).
+        assert!(doc.channel_notes.contains_key("x"));
+        let text = serde_json::to_string_pretty(&doc).expect("serializes");
+        let back: FingerprintDoc = serde_json::from_str(&text).expect("deserializes");
+        assert_eq!(back, doc);
+    }
+
+    #[test]
+    fn annotations_absent_is_the_pre_fold_shape() {
+        // A document with no annotations serializes without either
+        // key — the pre-fold byte shape — and a pre-fold document
+        // (the seed fingerprint, which predates the fields) loads
+        // with both empty and re-serializes without them.
+        let corpus = corpus_with(&[PIECE_A, PIECE_B]);
+        let doc = FingerprintDoc::build(&corpus).expect("builds");
+        let text = serde_json::to_string_pretty(&doc).expect("serializes");
+        assert!(!text.contains("channel_notes"));
+        assert!(!text.contains("cta_rules"));
+        let seed: FingerprintDoc =
+            serde_json::from_str(include_str!("../seed/fingerprint.json")).expect("seed loads");
+        assert!(seed.channel_notes.is_empty());
+        assert!(seed.cta_rules.is_empty());
+        let reserialized = serde_json::to_string_pretty(&seed).expect("serializes");
+        assert!(!reserialized.contains("channel_notes"));
+        assert!(!reserialized.contains("cta_rules"));
+    }
+
+    #[test]
+    fn annotation_writes_are_validated() {
+        let corpus = corpus_with(&[PIECE_A, PIECE_B]);
+        let mut doc = FingerprintDoc::build(&corpus).expect("builds");
+        // Empty and oversized writes are refused.
+        assert!(doc.set_channel_note("  ", "note").is_err());
+        assert!(doc.set_channel_note("x", "  ").is_err());
+        assert!(
+            doc.set_channel_note("x", &"n".repeat(CHANNEL_NOTE_MAX_CHARS + 1))
+                .is_err()
+        );
+        assert!(doc.add_cta_rule("  ").is_err());
+        assert!(
+            doc.add_cta_rule(&"r".repeat(CTA_RULE_MAX_CHARS + 1))
+                .is_err()
+        );
+        // Adds are idempotent; removals of absent entries are typed errors.
+        doc.add_cta_rule("One ask.").expect("valid");
+        doc.add_cta_rule("One ask.").expect("idempotent");
+        assert_eq!(doc.cta_rules.len(), 1);
+        assert!(doc.remove_cta_rule("never added").is_err());
+        assert!(doc.remove_channel_note("mastodon").is_err());
+        doc.remove_cta_rule("One ask.").expect("removes");
+        assert!(doc.cta_rules.is_empty());
     }
 }

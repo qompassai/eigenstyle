@@ -11,10 +11,10 @@ members = [
 edition = "2024"
 license = "Apache-2.0"
 # Workspace version line: 1.0.0 for the 1.0 release (eigenstyle-gui and
-# eigenstyle-tui inherit it). eigenstyle-core is pinned explicitly to
-# 0.1.0 in its own manifest — that version is already published on
-# crates.io and does not move with this release.
-version = "1.0.4"
+# eigenstyle-tui inherit it). eigenstyle-core is pinned explicitly in
+# its own manifest on its own line (0.2.0 as of the 1.1.0 annotation
+# fold) — it does not move with workspace releases.
+version = "1.1.0"
 
 [workspace.dependencies]
 crossterm = "0.28"
@@ -24,7 +24,7 @@ ratatui = "0.29"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ureq = "2.12"
-eigenstyle-core = { version = "0.1.0", path = "crates/eigenstyle-core" }
+eigenstyle-core = { version = "0.2.0", path = "crates/eigenstyle-core" }
 
 [profile.release]
 lto = false

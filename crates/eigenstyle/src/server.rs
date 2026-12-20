@@ -369,7 +369,7 @@ fn tool_get_profile(store: &Store, args: &Value) -> Result<Value, ToolFailure> {
             })
         })
         .collect();
-    Ok(json!({
+    let mut payload = json!({
         "profile_markdown": store.profile_markdown,
         "fingerprint": {
             "features": features,
@@ -382,7 +382,17 @@ fn tool_get_profile(store: &Store, args: &Value) -> Result<Value, ToolFailure> {
             "samples": store.corpus.samples().len(),
             "included_words": store.corpus.included_word_count()
         }
-    }))
+    });
+    // Brand-voice fold (2026-12-19): the annotation fields ride the
+    // fingerprint summary only when present — an un-annotated
+    // profile returns the pre-fold payload byte-for-byte.
+    if !doc.channel_notes.is_empty() {
+        payload["fingerprint"]["channel_notes"] = json!(doc.channel_notes);
+    }
+    if !doc.cta_rules.is_empty() {
+        payload["fingerprint"]["cta_rules"] = json!(doc.cta_rules);
+    }
+    Ok(payload)
 }
 
 fn tool_ingest_sample(store: &mut Store, args: &Value) -> Result<Value, ToolFailure> {

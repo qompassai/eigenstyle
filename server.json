@@ -3,7 +3,7 @@
   "name": "ai.qompass/eigenstyle",
   "title": "Eigenstyle",
   "description": "MCP server for a personal voice profile: corpus, fingerprint, and draft-checking tools.",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "websiteUrl": "https://qompass.ai/solutions/eigenstyle/",
   "repository": {
     "url": "https://github.com/qompassai/eigenstyle",
@@ -33,7 +33,7 @@
       },
       "ai.qompass/eigenstyle": {
         "agentCard": ".well-known/agent-card.json",
-        "versionNote": "Server version of record is 1.0.4: the installed binary reports eigenstyle 1.0.4 to server/discover (D-1543 check), the published crates.io eigenstyle crate is 1.0.4, and the staged mcpb manifest is 1.0.4. This tree's Cargo manifests still read 1.0.0, and the packages entry still references the v1.0.0 mcpb asset because no 1.0.4 mcpb bundle is recorded; no 1.0.4 package is asserted."
+        "versionNote": "Server version of record is 1.1.0: this tree's Cargo manifests read 1.1.0 (the additive channel-notes / CTA-rules fingerprint annotation fold, 2026-12-19). The installed /opt binary and the published crates.io eigenstyle crate remain 1.0.4 until the 1.1.0 release is cut, and the packages entry still references the v1.0.0 mcpb asset because no newer mcpb bundle is recorded; no 1.1.0 package is asserted."
       }
     }
   }

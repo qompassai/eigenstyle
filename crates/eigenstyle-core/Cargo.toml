@@ -1,8 +1,10 @@
 [package]
 name = "eigenstyle-core"
-# Explicit, not workspace-inherited: 0.1.0 is already published on
-# crates.io and stays the core line for the workspace 1.0 release.
-version = "0.1.0"
+# Explicit, not workspace-inherited: the core versions on its own
+# line — 0.1.0 published on crates.io with the workspace 1.0
+# release; 0.2.0 adds the channel-notes / CTA-rules annotation
+# fields to the fingerprint document.
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 description = "Core library for the voice-profile MCP server: corpus store, stylometric fingerprint engine, deterministic draft checker"

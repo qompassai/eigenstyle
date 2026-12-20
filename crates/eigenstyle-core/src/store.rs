@@ -6,8 +6,9 @@
 //!   fingerprint, and profile (embedded at build time from `seed/`).
 //! - Writes are atomic (temp file + rename in the same directory) so a
 //!   crash never leaves a torn store.
-//! - Recompute preserves user corrections (the overlay lives in the
-//!   fingerprint document and is carried across explicitly).
+//! - Recompute preserves user corrections and the channel-notes /
+//!   CTA-rules annotations (the overlays live in the fingerprint
+//!   document and are carried across explicitly).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -266,7 +267,8 @@ impl Store {
     /// proposed document and its deltas for correction first (Eden
     /// builder flow). Otherwise the new document replaces the current
     /// one, carrying the user's corrections across (entries for
-    /// features that no longer exist are dropped), and is saved.
+    /// features that no longer exist are dropped) and the
+    /// channel-notes / CTA-rules annotations verbatim, and is saved.
     ///
     /// Returns (applied document, feature deltas vs the previous
     /// computed reference, old bands, new bands).
@@ -285,6 +287,8 @@ impl Store {
             .filter(|(f, _)| next.reference.contains_key(*f))
             .map(|(f, c)| (f.clone(), *c))
             .collect();
+        next.channel_notes = self.fingerprint.channel_notes.clone();
+        next.cta_rules = self.fingerprint.cta_rules.clone();
         if !dry_run {
             self.fingerprint = next.clone();
             self.save_fingerprint()?;
@@ -336,6 +340,31 @@ mod tests {
         let (applied, _, _, _) = store.recompute(false).expect("applies");
         assert_eq!(store.fingerprint, applied);
         assert_ne!(preview, before); // recomputed doc has title-keyed calibration
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recompute_carries_annotations_across() {
+        let dir = temp_dir("annotations");
+        let mut store = Store::open(&dir).expect("opens");
+        store
+            .fingerprint
+            .set_channel_note("x", "Shorter; links inline.")
+            .expect("valid note");
+        store
+            .fingerprint
+            .add_cta_rule("One ask, at the end.")
+            .expect("valid rule");
+        let (preview, _, _, _) = store.recompute(true).expect("preview builds");
+        assert_eq!(preview.channel_notes, store.fingerprint.channel_notes);
+        assert_eq!(preview.cta_rules, store.fingerprint.cta_rules);
+        let (applied, _, _, _) = store.recompute(false).expect("applies");
+        assert_eq!(applied.channel_notes.len(), 1);
+        assert_eq!(applied.cta_rules.len(), 1);
+        // And they persist on disk: reopen and compare.
+        let again = Store::open(&dir).expect("reopens");
+        assert_eq!(again.fingerprint.channel_notes, applied.channel_notes);
+        assert_eq!(again.fingerprint.cta_rules, applied.cta_rules);
         let _ = fs::remove_dir_all(&dir);
     }
 }

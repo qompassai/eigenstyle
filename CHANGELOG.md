@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Eigenstyle 1.1.0 (annotation fold, 2026-12-19): the fingerprint document gains two optional user-annotation fields folded from the brand-voice profile schema — `channel_notes` (per-channel voice notes) and `cta_rules` (rules for closing with asks). Both are additive and optional: absent or empty they do not serialize, pre-fold fingerprint files load unchanged, and the checker never reads them. They surface on `get_profile` only when present and are carried across recompute like user corrections. `eigenstyle-core` moves 0.1.0 → 0.2.0 on its own line for the schema addition; the server/TUI/GUI move 1.0.4 → 1.1.0.
+
 - Fleet shape cure (2026-12-11): agent-card invocation now names the installed binary of record, `/opt/eigenstyle/bin/eigenstyle`, replacing the lane-seat path. No code or tool-surface change.
 
 
